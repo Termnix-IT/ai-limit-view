@@ -1,9 +1,15 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
-use tokio::io::AsyncWriteExt;
 
-pub(crate) const REFRESH_TIMEOUT: Duration = Duration::from_secs(20);
+// Killing the CLI after the server rotated the refresh token but before the CLI
+// saved it logs the user out, so this is far above the usual few seconds.
+pub(crate) const REFRESH_TIMEOUT: Duration = Duration::from_secs(60);
+
+// `/usage` awaits the CLI's own token refresh before it calls the usage API, and
+// sends no model request. Do not use `/exit`: headless mode rejects it and exits at
+// once, racing the background refresh and possibly losing the rotated token.
+const REFRESH_ARGS: [&str; 2] = ["-p", "/usage"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RefreshError {
@@ -50,7 +56,7 @@ pub(crate) async fn refresh(working_dir: &Path) -> Result<(), RefreshError> {
     )
     .ok_or(RefreshError::NotFound)?;
     std::fs::create_dir_all(working_dir).map_err(|_| RefreshError::Start)?;
-    refresh_from_path(&path, &[], working_dir, REFRESH_TIMEOUT).await
+    refresh_from_path(&path, &REFRESH_ARGS, working_dir, REFRESH_TIMEOUT).await
 }
 
 async fn refresh_from_path(
@@ -65,18 +71,10 @@ async fn refresh_from_path(
             .command_mut()
             .args(args)
             .current_dir(working_dir)
-            .stdin(Stdio::piped())
+            .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         let mut child = command.spawn().map_err(|_| RefreshError::Start)?;
-        let mut stdin = child.stdin().take().ok_or(RefreshError::Failed)?;
-        // Match '/exit' | claude: supply the command immediately, then close input.
-        stdin
-            .write_all(b"/exit\r\n")
-            .await
-            .map_err(|_| RefreshError::Failed)?;
-        stdin.shutdown().await.map_err(|_| RefreshError::Failed)?;
-        drop(stdin);
         loop {
             if let Some(status) = child.try_wait().map_err(|_| RefreshError::Failed)? {
                 return if status.success() {
@@ -133,14 +131,14 @@ mod tests {
 
     #[test]
     #[ignore = "subprocess fixture"]
-    fn exit_input_fixture() {
-        if !std::env::args().any(|arg| arg == "claude_auth::tests::exit_input_fixture") {
+    fn empty_input_fixture() {
+        if !std::env::args().any(|arg| arg == "claude_auth::tests::empty_input_fixture") {
             return;
         }
         use std::io::Read;
         let mut input = String::new();
         std::io::stdin().read_to_string(&mut input).unwrap();
-        assert_eq!(input, "/exit\r\n");
+        assert_eq!(input, "");
     }
 
     #[test]
@@ -152,7 +150,7 @@ mod tests {
     }
 
     #[test]
-    fn refresh_sends_only_exit_and_closes_stdin() {
+    fn refresh_waits_for_success_without_input() {
         tauri::async_runtime::block_on(async {
             let dir = tempfile::tempdir().unwrap();
             let result = refresh_from_path(
@@ -160,7 +158,7 @@ mod tests {
                 &[
                     "--ignored",
                     "--exact",
-                    "claude_auth::tests::exit_input_fixture",
+                    "claude_auth::tests::empty_input_fixture",
                 ],
                 dir.path(),
                 Duration::from_secs(5),
@@ -201,7 +199,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires an installed authenticated Claude Code CLI; runs its startup hooks"]
-    fn installed_claude_accepts_exit_without_a_conversation() {
+    fn installed_claude_reports_usage_without_a_conversation() {
         tauri::async_runtime::block_on(async {
             let dir = tempfile::tempdir().unwrap();
             assert_eq!(refresh(dir.path()).await, Ok(()));

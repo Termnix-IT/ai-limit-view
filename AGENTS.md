@@ -26,7 +26,7 @@
 - `src/ringSize.ts`: minimal-mode ring size setting (`ringScale`) normalization and ring/window pixel sizes.
 - `src-tauri/src/live_limits.rs`: `get_provider_limits`, Codex discovery and app-server RPC, OpenUsage execution, Claude parsing/error classification, and Claude auth recovery serialization.
 - `src-tauri/src/subscription_limits.rs`: OpenUsage snapshot parsing for the additional providers; only explicit subscription gauges are admitted.
-- `src-tauri/src/claude_auth.rs`: Claude Code CLI discovery and the hidden `/exit` auth refresh.
+- `src-tauri/src/claude_auth.rs`: Claude Code CLI discovery and the hidden `claude -p /usage` auth refresh (do not use `/exit`: it exits without waiting for the token to be saved).
 - `src-tauri/src/display_settings.rs`: fixed-file, fixed-key persistence of display settings via the Rust Store API.
 - `src-tauri/src/app_updates.rs`: update check/install (single install per process) and release page commands.
 - `src-tauri/src/process.rs`: hidden child process creation and Windows Job Object lifetime management via process-wrap for Codex, OpenUsage, and Claude Code.

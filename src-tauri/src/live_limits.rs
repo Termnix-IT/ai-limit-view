@@ -125,11 +125,11 @@ impl LimitError {
             Self::OpenUsageNotFound => "同梱 OpenUsage が見つかりません。LimitView を再インストールしてください。",
             Self::OpenUsageRun => "OpenUsage の実行に失敗しました。再読み込みしてください。",
             Self::OpenUsageTimeout => "OpenUsage の取得がタイムアウトしました。再読み込みしてください。",
-            Self::ClaudeAuthExpired => "Claude Code の認証期限が切れており、自動更新で復旧できませんでした。Claude Code を起動し、必要なら /login 後に再読み込みしてください。失敗後30分間は自動更新の再起動を控えます。",
-            Self::ClaudeRefreshNotFound => "認証期限が切れていますが、更新用の Claude Code CLI が見つかりません。CLI のインストール状態を確認し、Claude Code を起動してから再読み込みしてください。失敗後30分間は自動更新の再起動を控えます。",
-            Self::ClaudeRefreshStart => "Claude Code の認証更新処理を起動できませんでした。Claude Code を手動で起動してから再読み込みしてください。失敗後30分間は自動更新の再起動を控えます。",
-            Self::ClaudeRefreshTimeout => "Claude Code の認証更新が20秒以内に終了しなかったため停止しました。Claude Code を手動で起動し、必要なら /login 後に再読み込みしてください。失敗後30分間は自動更新の再起動を控えます。",
-            Self::ClaudeRefreshFailed => "Claude Code の認証更新処理が正常終了しませんでした。Claude Code を手動で起動し、必要なら /login 後に再読み込みしてください。失敗後30分間は自動更新の再起動を控えます。",
+            Self::ClaudeAuthExpired => "Claude Code の認証期限が切れており、自動更新で復旧できませんでした。Claude Code を起動し、必要なら /login を実行してから再読み込みしてください。失敗後30分間は、認証更新を自動では再実行しません。",
+            Self::ClaudeRefreshNotFound => "認証期限が切れていますが、更新用の Claude Code CLI が見つかりません。CLI のインストール状態を確認し、Claude Code を起動してから再読み込みしてください。失敗後30分間は、認証更新を自動では再実行しません。",
+            Self::ClaudeRefreshStart => "Claude Code の認証更新処理を起動できませんでした。Claude Code を手動で起動してから再読み込みしてください。失敗後30分間は、認証更新を自動では再実行しません。",
+            Self::ClaudeRefreshTimeout => "Claude Code の認証更新が60秒以内に終わらなかったため、処理を停止しました。Claude Code を手動で起動し、必要なら /login を実行してから再読み込みしてください。失敗後30分間は、認証更新を自動では再実行しません。",
+            Self::ClaudeRefreshFailed => "Claude Code の認証更新処理が正常終了しませんでした。Claude Code を手動で起動し、必要なら /login を実行してから再読み込みしてください。失敗後30分間は、認証更新を自動では再実行しません。",
             Self::ClaudeAuthRequired => "Claude Code の認証情報がありません。Claude Code で /login を実行してから再読み込みしてください。",
             Self::ClaudeAuthRejected => "Claude の利用枠 API が認証・アクセスを拒否しました（401/403）。Claude Code の /usage を確認し、認証エラーが出る場合は /login でログインし直してください。",
             Self::ClaudeRateLimited => "Claude の利用枠 API の取得頻度が制限されています（429）。待機後に自動で再試行します。再読み込みでも待機時間は短縮しません。",
@@ -1195,6 +1195,29 @@ mod tests {
         .expect("npm Codex must respond within the deadline")
         .expect("npm Codex quota retrieval must succeed");
         assert!(result.0.is_some());
+    }
+
+    #[test]
+    #[ignore = "requires an installed Claude Code CLI, an expired access token with a valid login, and network"]
+    fn live_claude_quota_recovers_expired_token() {
+        tauri::async_runtime::block_on(async {
+            let openusage =
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("binaries/openusage.exe");
+            let dir = tempfile::tempdir().unwrap();
+            let refreshed = std::cell::Cell::new(false);
+            let result = claude_with_recovery(
+                &mut ClaudeRecovery::default(),
+                || claude_limits(&openusage),
+                || {
+                    refreshed.set(true);
+                    crate::claude_auth::refresh(dir.path())
+                },
+            )
+            .await;
+            assert!(refreshed.get(), "the access token has not expired yet");
+            let (five_hour, weekly) = result.unwrap();
+            assert!(five_hour.is_some() || weekly.is_some());
+        });
     }
 
     #[test]
